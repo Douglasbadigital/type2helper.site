@@ -7,12 +7,13 @@ const CONFIG = {
     // Exemplo: "34:00" = 34 minutos | "00:30" = 30 segundos (para testes)
     // Nota: 3 segundos extras são adicionados automaticamente como
     // compensação pelo tempo médio até o lead dar play no vídeo
-    tempoDeDelay: "23:00",
+    tempoDeDelay: "21:21",
 
-    // 🔗 Links de Checkout dos Botões (GLPatches)
-    linkPote2: "https://lifebalancepeak.com/b?p=GPP2V1&b=341&fid=640&fnid=2&pfnid=1&pg=9467&aff_id=1002",
-    linkPote6: "https://lifebalancepeak.com/b?p=GPP6V1&b=341&fid=640&fnid=2&pfnid=1&pg=9467&aff_id=1002",
-    linkPote3: "https://lifebalancepeak.com/b?p=GPP3V1&b=341&fid=640&fnid=2&pfnid=1&pg=9467&aff_id=1002"
+    // 🔗 Links de Checkout JVZoo (GLPatches) — Affiliate ID 3662583
+    // {clickid} é trocado automaticamente pelo "tid" que chega na URL da página
+    linkPote2: "https://www.jvzoo.com/b/117757/446537/99?aid=3662583&tid={clickid}",
+    linkPote6: "https://www.jvzoo.com/b/117757/447309/99?aid=3662583&tid={clickid}",
+    linkPote3: "https://www.jvzoo.com/b/117757/447307/99?aid=3662583&tid={clickid}"
 };
 
 // =====================================================================
@@ -21,10 +22,12 @@ const CONFIG = {
 
 document.addEventListener("DOMContentLoaded", function() {
 
-    // 1. APLICAR LINKS DE CHECKOUT
-    document.getElementById('card-2-bottles').href = CONFIG.linkPote2;
-    document.getElementById('card-6-bottles').href = CONFIG.linkPote6;
-    document.getElementById('card-3-bottles').href = CONFIG.linkPote3;
+    // 1. APLICAR LINKS DE CHECKOUT (repassa o tid da URL da página para o checkout)
+    const tid = new URLSearchParams(window.location.search).get('tid') || '';
+    const montarLink = (link) => link.split('{clickid}').join(encodeURIComponent(tid));
+    document.getElementById('card-2-bottles').href = montarLink(CONFIG.linkPote2);
+    document.getElementById('card-6-bottles').href = montarLink(CONFIG.linkPote6);
+    document.getElementById('card-3-bottles').href = montarLink(CONFIG.linkPote3);
 
     // 2. SISTEMA DE DELAY DA OFERTA E NOTIFICAÇÕES
     function calcularDelayEmMilissegundos(tempoStr) {
@@ -48,9 +51,9 @@ document.addEventListener("DOMContentLoaded", function() {
 
     setTimeout(() => {
         const imagens = [
-            "https://raw.githubusercontent.com/Douglasbadigital/type2helper.site/refs/heads/main/vsl/images/2-bottles.png",
-            "https://raw.githubusercontent.com/Douglasbadigital/type2helper.site/refs/heads/main/vsl/images/6-bottles.png",
-            "https://raw.githubusercontent.com/Douglasbadigital/type2helper.site/refs/heads/main/vsl/images/3-bottles.png",
+            "https://raw.githubusercontent.com/Douglasbadigital/tvfornews.site/refs/heads/main/vsl/images/2-bottles.png",
+            "https://raw.githubusercontent.com/Douglasbadigital/tvfornews.site/refs/heads/main/vsl/images/6-bottles.png",
+            "https://raw.githubusercontent.com/Douglasbadigital/tvfornews.site/refs/heads/main/vsl/images/3-bottles.png",
             "https://cdn.elasticfunnels.io/123/assets/media/Group 507.png",
             "https://cdn.elasticfunnels.io/123/assets/media/MBP_BUTTON_1.png",
             "https://elasticfunnels-cdn.b-cdn.net/111/assets/cards.avif",
