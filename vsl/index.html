@@ -18,7 +18,7 @@
 
     <!-- INICIO - CARREGAMENTO RÁPIDO VTURB -->
 <script>!function(i,n){i._plt=i._plt||(n&&n.timeOrigin?n.timeOrigin+n.now():Date.now())}(window,performance);</script>
-<link rel="preload" href="https://scripts.converteai.net/fcb32364-a211-41ee-864d-55dbf6fcd6f5/ab-test/6a70a929ba85f9a30f418eea/player.js" as="script">
+<link rel="preload" href="https://scripts.converteai.net/fcb32364-a211-41ee-864d-55dbf6fcd6f5/ab-test/6b1972bf958b2d413e891b62/player.js" as="script">
 <link rel="preload" href="https://scripts.converteai.net/lib/js/smartplayer-wc/v4/smartplayer.js" as="script">
 <link rel="dns-prefetch" href="https://cdn.converteai.net">
 <link rel="dns-prefetch" href="https://scripts.converteai.net">
@@ -26,6 +26,500 @@
 <link rel="dns-prefetch" href="https://m3u8.vturb.net">
 <link rel="dns-prefetch" href="https://license.vturb.com">
     <!-- FIM - CARREGAMENTO RÁPIDO VTURB -->
+
+    <!-- INICIO - JVZOO DIRECT TO PAGE (sem alterações) -->
+<script>
+/**
+ * JVZoo Affiliate Link Tracking & Rewriting Script
+ *
+ * This script performs two main functions:
+ * 1. Fires a tracking pixel when the page loads (once per page load)
+ * 2. Rewrites all JVZoo buy button links to include affiliate tracking parameters
+ *    (aid, tid and coupon are always passed through)
+ *
+ * Features:
+ * - Handles relative (/b/...) and absolute (https://...) links
+ * - Preserves existing query parameters and hash fragments
+ * - Case-insensitive parameter deduplication (prevents aid/AID duplicates)
+ * - Watches for dynamically-added links via MutationObserver
+ * - Works on vendor sites (non-JVZoo domains)
+ */
+;(function(){
+  // Prevent multiple initialization
+  if (window.__JVZ_B_LINK_INIT__) return;
+  window.__JVZ_B_LINK_INIT__ = true;
+
+  // ===== Browser Compatibility Check =====
+  // Exit early if required APIs are not available (IE10 and below)
+  if (typeof URL === 'undefined' || typeof URLSearchParams === 'undefined' || typeof MutationObserver === 'undefined') {
+    if (typeof console !== 'undefined' && console.warn) {
+      console.warn('[JVZ] Browser not supported (missing URL, URLSearchParams, or MutationObserver)');
+    }
+    return;
+  }
+
+  // ===== Configuration Options =====
+  /**
+   * Fallback product ID to use if no JVZoo links are found on the page.
+   * Leave empty ('') to skip tracking pixel if no product IDs are detected.
+   * Example: '123456'
+   */
+  const FALLBACK_PRODUCT_ID = '';
+
+  /**
+   * When true, ALL page query parameters are added to buy button links.
+   * When false, only parameters in ALWAYS_PASS are added.
+   */
+  const REWRITE_ENABLED = true;
+
+  /**
+   * Parameters that are ALWAYS added to buy button links, even when REWRITE_ENABLED is false.
+   * 'tid' is included so the affiliate's sub-tracking ID carries through to the JVZoo
+   * checkout and is attributed to the sale, not just the click pixel.
+   * These values are case-insensitive (matched as lowercase).
+   */
+  const ALWAYS_PASS = new Set(['aid','tid','coupon']);
+
+  /**
+   * Debounce delay (ms) for mutation observer to prevent excessive processing.
+   * Higher values reduce CPU usage but increase delay before new links are processed.
+   */
+  const DEBOUNCE_MS = 200;
+
+  /**
+   * Safety timeout (ms) for cleaning up tracking iframe if onload/onerror don't fire.
+   */
+  const IFRAME_CLEANUP_MS = 10000;
+
+  /**
+   * Whitelist of allowed JVZoo hostnames. Only links to these domains are processed.
+   */
+  const ALLOWED_HOSTNAMES = Object.freeze([
+    'www.jvzoo.com', 'i.jvzoo.com', 'jvzoo.com'
+  ]);
+
+  /**
+   * Regex pattern for validating parameter keys (security).
+   * Allows: 1-64 characters, alphanumeric + underscore + hyphen, cannot start with hyphen.
+   */
+  const PARAM_KEY_PATTERN = /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$/;
+
+  // ===== Global State Management =====
+  /**
+   * Global state object for tracking script execution and preventing race conditions.
+   * Stored on window object to persist across function calls and allow external debugging.
+   */
+  window.__JVZ__ = window.__JVZ__ || {
+    updating: false,         // Reentry guard: prevents updateBuyLinks from calling itself
+    pageFired: false,        // Ensures tracking pixel fires only once per page load
+    pendingUpdateCount: 0    // Count of queued mutations (prevents starvation during rapid DOM changes)
+  };
+
+  // ===== Debug Logging =====
+  /**
+   * Set DEBUG = true to enable console logging, or set window.__JVZ_DEBUG__ = true in browser console.
+   */
+  const DEBUG = false;
+
+  /**
+   * Logs debug messages only when debugging is enabled.
+   * Used for tracking failures and skipped operations.
+   */
+  const dbgFail = (...args) => {
+    if (DEBUG || window.__JVZ_DEBUG__) {
+      if (typeof console !== 'undefined') {
+        (console.debug || console.log).apply(console, ['[JVZ]', ...args]);
+      }
+    }
+  };
+
+  // ===== Parse and Normalize Current Page Parameters =====
+  /**
+   * Extract query parameters from the current page URL and normalize affiliate params.
+   *
+   * IMPORTANT: JVZoo's affiliate system treats aid/tid/coupon as case-insensitive.
+   * We normalize these to lowercase to prevent duplicate parameters (e.g., AID + aid).
+   * If JVZoo changes this behavior, tracking may break.
+   *
+   * Examples:
+   *   Input:  ?AID=123&TID=456&foo=bar
+   *   Output: ?aid=123&tid=456&foo=bar
+   */
+  const qp = new URLSearchParams(window.location.search);
+  const pageParams = new URLSearchParams();
+
+  for (const [key, value] of qp.entries()) {
+    const kLower = key.toLowerCase();
+    // Normalize JVZoo-specific parameters to lowercase
+    if (kLower === 'aid' || kLower === 'tid' || kLower === 'coupon') {
+      pageParams.set(kLower, value);
+    } else {
+      // Preserve original case for all other parameters
+      pageParams.set(key, value);
+    }
+  }
+
+  // Extract affiliate ID and tracking ID for later use
+  const aidRaw = pageParams.get('aid');
+  const tidRaw = pageParams.get('tid');
+
+  // ===== URL Parser: Validates and Extracts JVZoo Link Information =====
+  /**
+   * Parses a URL to determine if it's a valid JVZoo link and extracts IDs.
+   *
+   * Supported URL formats:
+   *   - https://www.jvzoo.com/b/182/46/99 (full URL with /b/)
+   *   - https://i.jvzoo.com/182/46/99 (pixel form without /b/)
+   *   - //www.jvzoo.com/b/182/46/99 (protocol-relative)
+   *   - /b/182/46/99 (relative on vendor sites - normalized to jvzoo.com)
+   *   - /B/182/46/99 (uppercase B also supported)
+   *   - https://vendor.com/b/182/46/99 (absolute on vendor sites - normalized to jvzoo.com)
+   *
+   * @param {string} url - The URL to parse
+   * @returns {Object|null} - Object with {url, funnelId, productId, buttonId} or null if invalid
+   */
+  function parseJVZUrl(url) {
+    try {
+      // Security: Allow protocol-relative JVZoo links (//www.jvzoo.com/...) but reject others
+      const trimmedUrl = url && url.trim();
+      if (trimmedUrl && /^\/\/+/.test(trimmedUrl)) {
+        const testUrl = new URL('https:' + trimmedUrl);
+        const testHostname = testUrl.hostname.toLowerCase();
+        if (!ALLOWED_HOSTNAMES.includes(testHostname)) {
+          dbgFail('parseJVZUrl: protocol-relative URL not allowed', url);
+          return null;
+        }
+        // Valid JVZoo protocol-relative URL - continue processing
+      }
+
+      // Parse URL (relative URLs resolved against current page)
+      const u = new URL(url, window.location.href);
+
+      // Check if this is a /b/ or /B/ path
+      const hostname = u.hostname.toLowerCase();
+      const isBPath = /^\/[bB]\//.test(u.pathname);
+
+      // Handle vendor site links: if pathname starts with /b/ but domain isn't JVZoo, normalize it
+      if (!ALLOWED_HOSTNAMES.includes(hostname)) {
+        if (isBPath) {
+          // Rewrite vendor /b/ links to point to jvzoo.com, preserving query & hash
+          // Example: https://vendor.com/b/1/2/3?foo=bar#anchor → https://www.jvzoo.com/b/1/2/3?foo=bar#anchor
+          const relativeUrl = new URL('https://www.jvzoo.com' + u.pathname + u.search + u.hash);
+          const relativeMatch = relativeUrl.pathname.match(/^\/(?:[bB]\/)?(\d+)\/(\d+)(?:\/(\d+))?(?:[\/? #]|$)/);
+          if (relativeMatch) {
+            return {
+              url: relativeUrl,
+              funnelId: relativeMatch[1],
+              productId: relativeMatch[2],
+              buttonId: relativeMatch[3] || null
+            };
+          }
+        }
+
+        // Security: Reject untrusted subdomains (e.g., evil.jvzoo.com)
+        if (hostname.endsWith('.jvzoo.com')) {
+          dbgFail('parseJVZUrl: untrusted subdomain', hostname);
+        }
+        return null;
+      }
+
+      // Parse JVZoo URL pathname to extract IDs
+      // Pattern matches: /b/182/46/99 or /182/46/99 or /182/46 (buttonId optional)
+      const m = u.pathname.match(/^\/(?:[bB]\/)?(\d+)\/(\d+)(?:\/(\d+))?(?:[\/? #]|$)/);
+      if (!m) return null;
+
+      return {
+        url: u,
+        funnelId: m[1],
+        productId: m[2],
+        buttonId: m[3] || null  // null for tracking pixels
+      };
+    } catch (e) {
+      dbgFail('parseJVZUrl: error parsing', url, e);
+      return null;
+    }
+  }
+
+  // Scan for first match in anchors, areas, images, iframes (optimized to target JVZoo domains)
+  function findFirstIdsOnPage() {
+    const nodes = document.querySelectorAll('a[href*="jvzoo.com"], a[href^="/b/"], a[href^="/B/"], area[href*="jvzoo.com"], area[href^="/b/"], area[href^="/B/"], img[src*="jvzoo.com"], iframe[src*="jvzoo.com"]');
+    for (const el of nodes) {
+      const url = el.getAttribute('href') || el.getAttribute('src');
+      if (!url) continue;
+      const info = parseJVZUrl(url);
+      if (info) return { funnelId: info.funnelId, productId: info.productId };
+    }
+    return null;
+  }
+
+  // ===== 3) Fire the click once per page =====
+  function fireClickOnce() {
+    // Page-level guard: only fire once per page load
+    if (window.__JVZ__.pageFired) {
+      dbgFail('click: skip -> already fired this page load');
+      return;
+    }
+
+    // Explicitly check for empty string (e.g., ?aid= with no value)
+    if (!aidRaw || aidRaw.trim() === '') {
+      dbgFail('click: skip -> missing or empty aid');
+      return;
+    }
+
+    let ids = findFirstIdsOnPage();
+    let productId = ids && ids.productId;
+    if (!productId) {
+      if (FALLBACK_PRODUCT_ID && /^\d+$/.test(String(FALLBACK_PRODUCT_ID))) {
+        productId = String(FALLBACK_PRODUCT_ID);
+      } else {
+        dbgFail('click: skip -> no jvzoo id found in DOM and no valid FALLBACK_PRODUCT_ID');
+        return;
+      }
+    }
+
+    try {
+      const clickUrl = new URL(`https://www.jvzoo.com/c/${encodeURIComponent(aidRaw)}/${productId}`);
+      pageParams.forEach((v, k) => clickUrl.searchParams.set(k, v));
+
+      const iframe = document.createElement('iframe');
+      iframe.src = clickUrl.toString();
+      iframe.style.cssText = 'width:0;height:0;border:0;position:absolute;left:-9999px;top:-9999px;';
+
+      // Clean up iframe immediately on load/error, with safety timeout
+      let cleaned = false;
+      const cleanup = () => {
+        if (cleaned) return;
+        cleaned = true;
+        try { iframe.remove(); } catch(_) {}
+      };
+
+      iframe.onload = cleanup;
+      iframe.onerror = cleanup;
+      setTimeout(cleanup, IFRAME_CLEANUP_MS);
+
+      (document.body || document.documentElement).appendChild(iframe);
+
+      // Mark as fired for this page load
+      window.__JVZ__.pageFired = true;
+    } catch (e) {
+      dbgFail('click: failed to create tracking iframe', e);
+    }
+  }
+
+  // ===== 4) Build URLSearchParams with case-insensitive keys =====
+  // More efficient: build params from scratch instead of modifying existing
+  function buildParamsWithCaseInsensitive(originalParams, overlayParams, shouldOverlay) {
+    const result = new URLSearchParams();
+    const seenKeysLower = new Map(); // track lowercase keys to prevent duplicates
+
+    // Helper to add param with case-insensitive deduplication
+    const addParam = (key, value) => {
+      // Validate parameter key for security (1-64 chars, can't start with hyphen)
+      if (!PARAM_KEY_PATTERN.test(key)) {
+        dbgFail('addParam: invalid parameter key', key);
+        return;
+      }
+
+      const keyLower = key.toLowerCase();
+      // If we've seen this key (case-insensitive), delete using the ORIGINAL case
+      const existingKey = seenKeysLower.get(keyLower);
+      if (existingKey !== undefined) {
+        result.delete(existingKey);  // URLSearchParams.delete() is case-sensitive!
+      }
+      result.set(key, value);
+      seenKeysLower.set(keyLower, key);
+    };
+
+    // Add original params first
+    originalParams.forEach((v, k) => addParam(k, v));
+
+    // Overlay page params based on rules
+    overlayParams.forEach((v, k) => {
+      const kLower = k.toLowerCase();
+
+      if (ALWAYS_PASS.has(kLower) || shouldOverlay) {
+        addParam(k, v);
+      }
+    });
+
+    return result;
+  }
+
+  // ===== 5) Rewrite /b/ anchors (only <a>, not images/iframes) =====
+  function updateBuyLinks() {
+    // Reentry guard: prevent triggering ourselves
+    if (window.__JVZ__.updating) return;
+    window.__JVZ__.updating = true;
+
+    try {
+      // Optimized selector: target JVZoo domain + relative /b/ or /B/ links
+      const selector = [
+        'a[href*="jvzoo.com"]:not([data-jvz-processed])',
+        'a[href^="/b/"]:not([data-jvz-processed])',
+        'a[href^="/B/"]:not([data-jvz-processed])'
+      ].join(', ');
+
+      document.querySelectorAll(selector).forEach(a => {
+        const href = a.getAttribute('href');
+        if (!href) return;
+
+        const info = parseJVZUrl(href);
+        if (!info) return;
+
+        try {
+          // Start from canonical origin+pathname (preserves funnel/product/button ids)
+          const newUrl = new URL(info.url.origin + info.url.pathname);
+
+          // Build params efficiently with case-insensitive deduplication
+          const newParams = buildParamsWithCaseInsensitive(
+            info.url.searchParams,  // original link params
+            pageParams,             // page params to overlay
+            REWRITE_ENABLED         // whether to overlay all params
+          );
+
+          newUrl.search = newParams.toString();
+
+          // Preserve hash fragment if present (for anchor links and SPAs)
+          if (info.url.hash) {
+            newUrl.hash = info.url.hash;
+          }
+
+          const newHref = newUrl.toString();
+
+          // Only update if href actually changed (avoid unnecessary mutations)
+          if (href !== newHref) {
+            a.setAttribute('href', newHref);
+          }
+
+          // Store the processed href value (not just boolean) to detect future changes
+          a.dataset.jvzProcessed = 'true';
+          a.dataset.jvzLastHref = newHref;
+        } catch (e) {
+          dbgFail('updateBuyLinks: error processing link', href, e);
+        }
+      });
+    } finally {
+      window.__JVZ__.updating = false;
+
+      // Process any mutations that arrived while we were updating
+      // Using counter prevents starvation if mutations arrive during setTimeout window
+      if (window.__JVZ__.pendingUpdateCount > 0) {
+        window.__JVZ__.pendingUpdateCount = 0;
+        // Schedule on next tick to avoid immediate recursion
+        setTimeout(() => updateBuyLinks(), 0);
+      }
+    }
+  }
+
+  // ===== 6) Debounce helper =====
+  function debounce(fn, delay) {
+    let timer = null;
+    return (...args) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => fn(...args), delay);
+    };
+  }
+
+  // ===== 7) Init & observe late-injected links =====
+  function init(){
+    updateBuyLinks();
+    fireClickOnce();
+
+    const handleMutations = debounce(() => {
+      updateBuyLinks();
+    }, DEBOUNCE_MS);
+
+    const observer = new MutationObserver(records => {
+      // If we're currently updating, increment counter for later processing
+      if (window.__JVZ__.updating) {
+        window.__JVZ__.pendingUpdateCount++;
+        return;
+      }
+
+      let shouldUpdate = false;
+      for (const rec of records) {
+        if (rec.type === 'attributes' && rec.attributeName === 'href' && rec.target instanceof Element) {
+          const wasProcessed = rec.target.dataset.jvzProcessed === 'true';
+          const href = rec.target.getAttribute('href') || '';
+
+          if (wasProcessed) {
+            const lastHref = rec.target.dataset.jvzLastHref || '';  // Fallback for undefined
+
+            // If href changed since we processed it, clear flags and trigger update
+            // Let updateBuyLinks determine if it's a valid JVZoo link
+            if (href !== lastHref) {
+              rec.target.removeAttribute('data-jvz-processed');
+              rec.target.removeAttribute('data-jvz-last-href');
+              shouldUpdate = true;
+              break;
+            }
+          } else {
+            // Unprocessed anchor changed to a JVZoo link - trigger update
+            if (parseJVZUrl(href)) {
+              shouldUpdate = true;
+              break;
+            }
+          }
+        }
+        for (const node of rec.addedNodes) {
+          if (!(node instanceof Element)) continue;
+          // Use matchesFn for better browser compatibility
+          const matchesFn = node.matches || node.msMatchesSelector || node.webkitMatchesSelector;
+          const querySelectorFn = node.querySelector;
+
+          // Combined selector for efficiency (supports jvzoo.com, and relative /b/ or /B/)
+          const linkSelector = 'a[href*="jvzoo.com"], a[href^="/b/"], a[href^="/B/"]';
+
+          if (
+            (matchesFn && matchesFn.call(node, linkSelector)) ||
+            (querySelectorFn && querySelectorFn.call(node, linkSelector))
+          ) { shouldUpdate = true; break; }
+        }
+        if (shouldUpdate) break;
+      }
+      if (shouldUpdate) {
+        handleMutations();
+      }
+    });
+
+    // Attach observer to body (retry if body doesn't exist yet)
+    const attachObserver = (retries = 0) => {
+      if (!document.body) {
+        // Body still doesn't exist, wait and retry with limit
+        if (retries < 50) {  // Max 50 retries = ~500ms
+          setTimeout(() => attachObserver(retries + 1), 10);
+        } else {
+          dbgFail('attachObserver: gave up waiting for document.body after 50 retries');
+        }
+        return;
+      }
+
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['href']
+      });
+    };
+
+    attachObserver();
+  }
+
+  // ===== 8) Optional: Reset pageFired on SPA navigation =====
+  // Uncomment if you want to fire clicks on each route change (not just page load)
+  // window.addEventListener('popstate', () => {
+  //   window.__JVZ__.pageFired = false;
+  //   fireClickOnce();
+  // });
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init, { once: true });
+  } else {
+    init();
+  }
+})();
+</script>
+    <!-- FIM - JVZOO DIRECT TO PAGE -->
 
     <!-- Google Fonts: carrega sem bloquear renderização -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -53,11 +547,17 @@
 </head>
 <body>
 
+    <!-- INICIO - PIXELS JVZOO (uma vez cada, sem alterações) -->
+    <img src='https://i.jvzoo.com/117757/446537/99' alt="GLPatche - 2 Pack" border="0" width='1' height='1' />
+    <img src='https://i.jvzoo.com/117757/447307/99' alt="GLPatche - 3 Pack" border="0" width='1' height='1' />
+    <img src='https://i.jvzoo.com/117757/447309/99' alt="GLPatche - 6 Pack" border="0" width='1' height='1' />
+    <!-- FIM - PIXELS JVZOO -->
+
     <div class="container">
 
         <!-- VSL -->
         <!-- cole aqui o embed da VSL -->
-        <vturb-smartplayer id="ab-6a70a929ba85f9a30f418eea" style="display: block; margin: 0 auto; width: 100%; "></vturb-smartplayer> <script type="text/javascript"> var s=document.createElement("script"); s.src="https://scripts.converteai.net/fcb32364-a211-41ee-864d-55dbf6fcd6f5/ab-test/6a70a929ba85f9a30f418eea/player.js", s.async=!0,document.head.appendChild(s); </script>
+        <vturb-smartplayer id="ab-6b1972bf958b2d413e891b62" style="display: block; margin: 0 auto; width: 100%; "></vturb-smartplayer> <script type="text/javascript"> var s=document.createElement("script"); s.src="https://scripts.converteai.net/fcb32364-a211-41ee-864d-55dbf6fcd6f5/ab-test/6b1972bf958b2d413e891b62/player.js", s.async=!0,document.head.appendChild(s); </script>
 
         <div id="counterContainer">
             <div id="counterWrapper">
@@ -78,7 +578,7 @@
 
                 <a href="#" class="card" id="card-2-bottles">
                     <div class="card-title">2 PACK • 60 DAYS</div>
-                    <div class="card-image"><img src="https://raw.githubusercontent.com/Douglasbadigital/type2helper.site/refs/heads/main/vsl/images/2-bottles.png" alt="2 Pack" width="240" height="240" loading="lazy"></div>
+                    <div class="card-image"><img src="https://raw.githubusercontent.com/Douglasbadigital/tvfornews.site/refs/heads/main/vsl/images/2-bottles.png" alt="2 Pack" width="240" height="240" loading="lazy"></div>
                     <div class="card-price-row">
                         <div class="card-price-number">$79</div>
                         <div class="card-price-text">/ pack</div>
@@ -92,7 +592,7 @@
                 <a href="#" class="card best-value" id="card-6-bottles">
                     <div class="card-header">BEST VALUE</div>
                     <div class="card-title">6 PACK • 180 DAYS</div>
-                    <div class="card-image"><img src="https://raw.githubusercontent.com/Douglasbadigital/type2helper.site/refs/heads/main/vsl/images/6-bottles.png" alt="6 Pack" width="240" height="240" loading="lazy"></div>
+                    <div class="card-image"><img src="https://raw.githubusercontent.com/Douglasbadigital/tvfornews.site/refs/heads/main/vsl/images/6-bottles.png" alt="6 Pack" width="240" height="240" loading="lazy"></div>
                     <div class="card-price-row">
                         <div class="card-price-number">$49</div>
                         <div class="card-price-text">/ pack</div>
@@ -109,7 +609,7 @@
 
                 <a href="#" class="card" id="card-3-bottles">
                     <div class="card-title">3 PACK • 90 DAYS</div>
-                    <div class="card-image"><img src="https://raw.githubusercontent.com/Douglasbadigital/type2helper.site/refs/heads/main/vsl/images/3-bottles.png" alt="3 Pack" width="240" height="240" loading="lazy"></div>
+                    <div class="card-image"><img src="https://raw.githubusercontent.com/Douglasbadigital/tvfornews.site/refs/heads/main/vsl/images/3-bottles.png" alt="3 Pack" width="240" height="240" loading="lazy"></div>
                     <div class="card-price-row">
                         <div class="card-price-number">$69</div>
                         <div class="card-price-text">/ pack</div>
