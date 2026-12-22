@@ -46,14 +46,6 @@
     <link rel="stylesheet" href="../../assets/main/css/vsl-kit.css" />
     <link rel="stylesheet" href="../../assets/pages/vsl/css/style.css" />
 
-    <!-- H&W: vturb.min.js opens .esconder at #video[data-vdelay];
-       affiliate-trackcontrol carries every URL param onto a.buylink. No
-       TrackControl: the page never had it. -->
-    <script>
-      var assetsPath = "../../";
-    </script>
-    <script src="https://cdn.nlabs.cloud/assets/main/js/vturb.min.js" defer></script>
-    <script src="https://cdn.nlabs.cloud/assets/main/js/affiliate-trackcontrol.min.js" defer></script>
     <script src="../../assets/main/js/vsl-pitch.js" defer></script>
   </head>
 
@@ -79,47 +71,11 @@
 
     <section class="vsl-video">
       <div class="vsl-video__gutter">
-        <div class="vsl-video__box" id="video" data-vdelay="10" data-stage>
+        <div class="vsl-video__box" id="video" data-stage>
          <vturb-smartplayer id="ab-6b1972bf958b2d413e891b62" style="display: block; margin: 0 auto; width: 100%; "></vturb-smartplayer> <script type="text/javascript"> var s=document.createElement("script"); s.src="https://scripts.converteai.net/fcb32364-a211-41ee-864d-55dbf6fcd6f5/ab-test/6b1972bf958b2d413e891b62/player.js", s.async=!0,document.head.appendChild(s); </script>
         </div>
       </div>
     </section>
-
-    <!-- Offer. Opened by vturb.min.js at data-vdelay (53:16).
-       TODO checkout: the button had href="" (reloaded this page); the real
-       checkout link goes here. -->
-    <div class="esconder" data-reveal-scroll="top" data-reveal-scroll-delay="780">
-      <section class="vsl-cta" aria-label="Claim your spot">
-        <a
-          class="vsl-cta__button buylink"
-          href="https://order.wealthpay.io/wbxy3agvzwtp?hid=b2lkPW9mZl8zMzUxMTYxJmFpZD1hZmYzOTQ5NzM4JnVpZD1ibF8yODY4NTg4&affid=aff3949738"
-          title="6 Bottles"
-          referrerpolicy="no-referrer"
-          rel="noopener noreferrer"
-          ><span data-fit-line>CLAIM MY BOTTLES NOW</span></a
-        >
-        <p
-          class="vsl-sr-only"
-          role="status"
-          aria-live="polite"
-          data-offer-notice="Your order option is now available below the video."
-        ></p>
-        <!-- the stock key keeps the old page's name (…ml01…) so visitors in the
-           middle of a session don't see the count jump back to 250 -->
-        <p class="vsl-cta__stock" data-fit-line>
-          <span class="vsl-cta__dot" aria-hidden="true"></span>Only
-          <strong
-            data-stock="250"
-            data-stock-floor="9"
-            data-stock-profile="burst"
-            data-stock-key="glucodtcpvml01_spots_left"
-            aria-live="polite"
-            >250</strong
-          >
-          spots left!
-        </p>
-      </section>
-    </div>
 
     <section class="comments vsl-comments">
       <div class="wrap">
