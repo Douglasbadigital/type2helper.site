@@ -1,13 +1,11 @@
 /* vsl-pitch.js — VSL page behaviour:
-     1. stage — sound on: top folds, headline shrinks, player grows and pins
-     2. "people watching now" counter
-     3. the first tap on the player frames the video
-     4. today's date and one-line labels */
+     1. "people watching now" counter
+     2. the first tap on the player frames the video
+     3. today's date and one-line labels */
 (function () {
   "use strict";
 
   var video = document.getElementById("video");
-  var player = document.querySelector("vturb-smartplayer");
 
   var rand = function (n) {
     return Math.floor(Math.random() * n);
@@ -50,77 +48,7 @@
     document.querySelectorAll("[data-fit-line]").forEach(shrinkToFit);
   };
 
-  /* ---- 1. Stage --------------------------------------------------------- */
-
-  /* Opt-in with data-stage on #video. When the viewer turns the sound on the
-     page steps out of the player's way: is-stage and is-stripped. If the player never reports a volume change, or the sound
-     can't be read, the stage opens data-stage-fallback ms (default 5000)
-     after play. Everything stays in flow — no overlay, no fixed
-     positioning. */
-  var stageActive = false;
-  var stageDone = false;
-
-  var measureSticky = function () {
-    var pinned = document.querySelector(".vsl-video");
-    var height = pinned && document.body.classList.contains("is-stripped") ? pinned.offsetHeight : 0;
-    document.body.style.setProperty("--sticky-h", height + "px");
-  };
-
-  var enterStage = function () {
-    if (stageActive || stageDone) return;
-    stageActive = true;
-    /* The stage never makes the player narrower than it is now. The width
-       at rest is copied, not worked out from the viewport: that sum misses
-       whenever the scrollbar or the gutter differ from what it assumes. */
-    if (video) video.style.setProperty("--vsl-rest-w", video.offsetWidth + "px");
-    document.body.classList.add("is-stage", "is-stripped");
-    window.setTimeout(measureSticky, 600); /* after the transition */
-  };
-
-  var exitStage = function () {
-    if (!stageActive) return;
-    stageActive = false;
-    stageDone = true;
-    document.body.classList.remove("is-stage");
-  };
-
-  if (video && video.hasAttribute("data-stage")) {
-    var sawVolume = false;
-    var fallback = null;
-    var fallbackMs = Number(video.getAttribute("data-stage-fallback")) || 5000;
-
-    /* video:volumechange carries only {volume:N} and never reports mute: the
-       player mutes through the <video>'s own .muted and leaves volume at 1.
-       Trusting the payload reads "sound on" while the video is silent, so the
-       element is the source of truth. Some players keep it in a closed
-       shadow root, reachable only through smartplayer.instances.
-       true / false = sound on / off; null = can't tell. */
-    var readSound = function () {
-      var sp = window.smartplayer && window.smartplayer.instances && window.smartplayer.instances[0];
-      var v = (player && player.querySelector("video")) || (sp && sp.video) || document.querySelector("video");
-      if (!v || typeof v.muted !== "boolean") return null;
-      return !v.muted && v.volume > 0;
-    };
-
-    if (player) {
-      player.addEventListener("video:volumechange", function () {
-        var sound = readSound();
-        if (sound === null) return; /* leave it to the play fallback */
-        sawVolume = true;
-        window.clearTimeout(fallback);
-        if (sound) enterStage();
-      });
-      player.addEventListener("video:play", function () {
-        if (fallback === null && !sawVolume) fallback = window.setTimeout(enterStage, fallbackMs);
-      });
-    }
-
-    document.addEventListener("keydown", function (e) {
-      if (stageActive && (e.key === "Escape" || e.key === "Esc")) exitStage();
-    });
-  }
-
-  /* ---- 2. Live viewers --------------------------------------------------- */
+  /* ---- 1. Live viewers --------------------------------------------------- */
 
   var viewers = document.querySelector("[data-live-viewers]");
   if (viewers) {
@@ -143,7 +71,7 @@
     window.setTimeout(drift, 1800);
   }
 
-  /* ---- 3. First tap frames the video ------------------------------------- */
+  /* ---- 2. First tap frames the video ------------------------------------- */
 
   /* The 9:16 player is taller than what fits under the headline on a phone,
      so the tap that starts it also scrolls it into frame. Only the first tap;
@@ -177,7 +105,7 @@
     document.addEventListener("touchstart", frame, true);
   }
 
-  /* ---- 4. Today's date, one-line labels ---------------------------------- */
+  /* ---- 3. Today's date, one-line labels ---------------------------------- */
 
   /* [data-today] gets today's date, US Eastern:
        long     — October 6, 2026
@@ -214,7 +142,6 @@
     window.clearTimeout(resizeTimer);
     resizeTimer = window.setTimeout(function () {
       fitLines();
-      measureSticky();
     }, 150);
   });
 })();
